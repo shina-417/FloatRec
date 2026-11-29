@@ -1,0 +1,6 @@
+bin/
+obj/
+publish/
+ffmpeg.exe
+ffmpeg.zip
+ffmpeg_tmp/

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>FloatRec</AssemblyName>
+    <RootNamespace>FloatRec</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <StartupObject>FloatRec.Program</StartupObject>
+  </PropertyGroup>
+
+  <!-- ffmpeg.exe をexeの中に同梱する（GitHubのビルド時に自動でダウンロードされる） -->
+  <ItemGroup Condition="Exists('ffmpeg.exe')">
+    <EmbeddedResource Include="ffmpeg.exe" LogicalName="ffmpeg.exe" />
+  </ItemGroup>
+
+</Project>
