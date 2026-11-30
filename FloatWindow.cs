@@ -41,6 +41,18 @@ namespace FloatRec
         bool _resumeAfterSeek;
         const double FrameSec = 1.0 / 30;
 
+        // 保存範囲の選択（トリミング）
+        bool _trimMode;
+        double _trimStart, _trimEnd;
+        readonly WrapPanel _trimBar = new WrapPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 4) };
+        readonly TextBlock _trimText = new TextBlock
+        {
+            Foreground = new SolidColorBrush(Color.FromRgb(0x38, 0xD6, 0xFF)),
+            FontSize = 11,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(2, 2, 8, 2),
+        };
+
         double _zoom = 1.0;
         bool _paused;
         string _gif;           // 変換済みGIF（一度作ったら使い回す）
@@ -72,7 +84,7 @@ namespace FloatRec
             };
             _media.MediaEnded += (s, e) =>
             {
-                _media.Position = TimeSpan.Zero;
+                _media.Position = TimeSpan.FromSeconds(_trimMode ? _trimStart : 0);
                 if (!_paused && !_seeking) _media.Play();
             };
             _media.MediaOpened += (s, e) =>
@@ -133,6 +145,8 @@ namespace FloatRec
                 Focusable = false,
                 VerticalAlignment = VerticalAlignment.Center,
             };
+            // 選択範囲の色を水色に
+            _seek.Resources[SystemColors.HighlightBrushKey] = new SolidColorBrush(cyan);
             _seek.ValueChanged += (s, e) =>
             {
                 if (_updatingSeek) return;
@@ -149,7 +163,7 @@ namespace FloatRec
             {
                 _seeking = false;
                 if (_resumeAfterSeek) _media.Play();
-                if (!IsMouseOver) _seekPanel.Visibility = Visibility.Collapsed;
+                if (!IsMouseOver && !_trimMode) _seekPanel.Visibility = Visibility.Collapsed;
             }));
 
             var seekRow = new Grid();
@@ -164,13 +178,26 @@ namespace FloatRec
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Padding = new Thickness(8, 4, 8, 4),
                 Background = new LinearGradientBrush(Color.FromArgb(0, 0, 0, 0), Color.FromArgb(200, 0, 0, 0), 90),
-                Child = seekRow,
                 Visibility = Visibility.Collapsed,
             };
+
+            // 範囲選択用のボタン（範囲選択モードのときだけ表示）
+            _trimBar.Children.Add(TrimButton("[ 開始をここに", "今の位置を保存の開始場面にする（I キー）", SetTrimStart));
+            _trimBar.Children.Add(TrimButton("終了をここに ]", "今の位置を保存の終了場面にする（O キー）", SetTrimEnd));
+            _trimBar.Children.Add(TrimButton("▶ 範囲を再生", "選んだ範囲だけをくり返し再生（Space）", PreviewTrim));
+            _trimBar.Children.Add(_trimText);
+            _trimBar.Children.Add(TrimButton("MP4で保存", "選んだ範囲をMP4で保存（Enter）", async () => await SaveTrimAsync(false), true));
+            _trimBar.Children.Add(TrimButton("GIFで保存", "選んだ範囲をGIFで保存", async () => await SaveTrimAsync(true), true));
+            _trimBar.Children.Add(TrimButton("✕ やめる", "範囲選択をやめる（Esc）", ExitTrim));
+
+            var seekStack = new StackPanel();
+            seekStack.Children.Add(_trimBar);
+            seekStack.Children.Add(seekRow);
+            _seekPanel.Child = seekStack;
             grid.Children.Add(_seekPanel);
 
             MouseEnter += (s, e) => _seekPanel.Visibility = Visibility.Visible;
-            MouseLeave += (s, e) => { if (!_seeking) _seekPanel.Visibility = Visibility.Collapsed; };
+            MouseLeave += (s, e) => { if (!_seeking && !_trimMode) _seekPanel.Visibility = Visibility.Collapsed; };
 
             _posTimer.Tick += (s, e) => SyncSeekBar();
             _posTimer.Start();
@@ -182,6 +209,8 @@ namespace FloatRec
             _pauseItem = Item("一時停止", "Space", (s, e) => TogglePause());
             menu.Items.Add(_pauseItem);
             menu.Items.Add(Item("原寸（100%）に戻す", "", (s, e) => SetZoom(1.0)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Item("保存する場面を選ぶ…", "T", (s, e) => EnterTrim()));
             menu.Items.Add(new Separator());
             menu.Items.Add(Item("MP4で保存…", "Ctrl+S", (s, e) => SaveMp4()));
             menu.Items.Add(Item("GIFで保存…", "", async (s, e) => await SaveGifAsync()));
@@ -212,6 +241,126 @@ namespace FloatRec
             return m;
         }
 
+        static Button TrimButton(string text, string tip, Action onClick, bool accent = false)
+        {
+            var b = new Button
+            {
+                Content = text,
+                ToolTip = tip,
+                FontSize = 11,
+                Padding = new Thickness(6, 1, 6, 1),
+                Margin = new Thickness(0, 2, 4, 2),
+                Focusable = false,
+                Cursor = Cursors.Hand,
+            };
+            if (accent)
+            {
+                b.Background = new SolidColorBrush(Color.FromRgb(0x38, 0xD6, 0xFF));
+                b.FontWeight = FontWeights.Bold;
+            }
+            b.Click += (s, e) => onClick();
+            return b;
+        }
+
+        // ---------- 保存範囲の選択 ----------
+
+        double Duration => _media.NaturalDuration.HasTimeSpan ? _media.NaturalDuration.TimeSpan.TotalSeconds : 0;
+
+        void EnterTrim()
+        {
+            if (Duration <= 0) return;
+            if (!_paused) TogglePause();
+            _trimMode = true;
+            _trimStart = 0;
+            _trimEnd = Duration;
+            _seek.IsSelectionRangeEnabled = true;
+            _trimBar.Visibility = Visibility.Visible;
+            _seekPanel.Visibility = Visibility.Visible;
+            UpdateTrim();
+            Toast("開始と終了の場面を選んでください");
+        }
+
+        void ExitTrim()
+        {
+            _trimMode = false;
+            _seek.IsSelectionRangeEnabled = false;
+            _trimBar.Visibility = Visibility.Collapsed;
+            if (!IsMouseOver) _seekPanel.Visibility = Visibility.Collapsed;
+        }
+
+        void SetTrimStart()
+        {
+            double t = _media.Position.TotalSeconds;
+            if (t >= _trimEnd) _trimEnd = Duration;   // 終了より後ろなら終了を末尾に戻す
+            _trimStart = t;
+            UpdateTrim();
+            Toast($"開始：{Format(TimeSpan.FromSeconds(t))}");
+        }
+
+        void SetTrimEnd()
+        {
+            double t = _media.Position.TotalSeconds;
+            if (t <= _trimStart) _trimStart = 0;      // 開始より前なら開始を先頭に戻す
+            _trimEnd = t;
+            UpdateTrim();
+            Toast($"終了：{Format(TimeSpan.FromSeconds(t))}");
+        }
+
+        void UpdateTrim()
+        {
+            _seek.SelectionStart = _trimStart;
+            _seek.SelectionEnd = _trimEnd;
+            _trimText.Text = $"{Format(TimeSpan.FromSeconds(_trimStart))} 〜 {Format(TimeSpan.FromSeconds(_trimEnd))}（{_trimEnd - _trimStart:0.0}秒）";
+        }
+
+        /// <summary>選んだ範囲の頭から再生（範囲の終わりで頭に戻る）</summary>
+        void PreviewTrim()
+        {
+            _media.Position = TimeSpan.FromSeconds(_trimStart);
+            if (_paused) TogglePause();
+            SyncSeekBar();
+        }
+
+        async Task SaveTrimAsync(bool gif)
+        {
+            if (_busy) return;
+            double dur = _trimEnd - _trimStart;
+            if (dur < 0.1) { Toast("範囲が短すぎます"); return; }
+            if (!_paused) TogglePause();
+
+            var ext = gif ? ".gif" : ".mp4";
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                FileName = DefaultName("_cut" + ext),
+                Filter = gif ? "GIF アニメーション|*.gif" : "MP4 動画|*.mp4",
+                InitialDirectory = Environment.GetFolderPath(gif ? Environment.SpecialFolder.MyPictures : Environment.SpecialFolder.MyVideos),
+            };
+            if (dlg.ShowDialog(this) != true) return;
+
+            _busy = true;
+            Toast("書き出し中…", sticky: true);
+            Cursor = Cursors.Wait;
+            (bool ok, string err) result;
+            try
+            {
+                result = gif
+                    ? await Ffmpeg.ToGifAsync(_ffmpeg, _mp4, dlg.FileName, _trimStart, dur)
+                    : await Ffmpeg.TrimMp4Async(_ffmpeg, _mp4, dlg.FileName, _trimStart, dur);
+            }
+            finally
+            {
+                _busy = false;
+                Cursor = null;
+            }
+
+            if (result.ok) Toast("保存しました");
+            else
+            {
+                _toast.Visibility = Visibility.Collapsed;
+                MessageBox.Show(this, "保存に失敗しました。\n\n" + result.err, "FloatRec");
+            }
+        }
+
         // ---------- 操作 ----------
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -233,8 +382,16 @@ namespace FloatRec
         {
             base.OnKeyDown(e);
             bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
-            if (e.Key == Key.Escape) Close();
-            else if (e.Key == Key.Space) TogglePause();
+            if (e.Key == Key.Escape) { if (_trimMode) ExitTrim(); else Close(); }
+            else if (e.Key == Key.Space)
+            {
+                // 範囲選択中に範囲の外から再生したら、範囲の頭から
+                if (_trimMode && _paused) PreviewTrim(); else TogglePause();
+            }
+            else if (e.Key == Key.T) { if (!_trimMode) EnterTrim(); }
+            else if (_trimMode && e.Key == Key.I) SetTrimStart();
+            else if (_trimMode && e.Key == Key.O) SetTrimEnd();
+            else if (_trimMode && e.Key == Key.Enter) _ = SaveTrimAsync(false);
             else if (e.Key == Key.Left || e.Key == Key.Right)
             {
                 // ←→ でコマ送り（Shift を押しながらだと1秒ずつ）
@@ -249,6 +406,9 @@ namespace FloatRec
         void SyncSeekBar()
         {
             if (_seeking || !_media.NaturalDuration.HasTimeSpan) return;
+            // 範囲選択中の再生は、範囲の終わりで頭に戻ってくり返す
+            if (_trimMode && !_paused && _media.Position.TotalSeconds >= _trimEnd)
+                _media.Position = TimeSpan.FromSeconds(_trimStart);
             _updatingSeek = true;
             _seek.Value = Math.Min(_seek.Maximum, _media.Position.TotalSeconds);
             _updatingSeek = false;

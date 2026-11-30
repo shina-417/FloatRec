@@ -103,11 +103,24 @@ namespace FloatRec
             return (p.ExitCode == 0, err);
         }
 
-        public static Task<(bool ok, string error)> ToGifAsync(string ffmpeg, string input, string output)
+        static string Num(double v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+
+        static string RangeArgs(double? start, double? duration) =>
+            start.HasValue && duration.HasValue ? $"-ss {Num(start.Value)} -t {Num(duration.Value)} " : "";
+
+        /// <summary>指定した範囲だけを切り出してMP4で保存（コマ単位で正確になるよう再エンコード）</summary>
+        public static Task<(bool ok, string error)> TrimMp4Async(string ffmpeg, string input, string output, double start, double duration)
+        {
+            return RunAsync(ffmpeg,
+                $"-y -hide_banner -loglevel error {RangeArgs(start, duration)}-i \"{input}\" " +
+                $"-c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -movflags +faststart \"{output}\"");
+        }
+
+        public static Task<(bool ok, string error)> ToGifAsync(string ffmpeg, string input, string output, double? start = null, double? duration = null)
         {
             // 画面録画向けのGIF設定（15fps、パレット最適化）
             var vf = "fps=15,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle";
-            return RunAsync(ffmpeg, $"-y -hide_banner -loglevel error -i \"{input}\" -vf \"{vf}\" -loop 0 \"{output}\"");
+            return RunAsync(ffmpeg, $"-y -hide_banner -loglevel error {RangeArgs(start, duration)}-i \"{input}\" -vf \"{vf}\" -loop 0 \"{output}\"");
         }
     }
 
