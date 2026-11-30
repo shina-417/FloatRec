@@ -100,12 +100,28 @@ namespace FloatRec
 
             var grid = new Grid { Background = Brushes.Black };
             grid.Children.Add(_media);
+            // 録画完了を示す水色の縁（現れた瞬間に太く光ってから落ち着く）
+            var cyan = Color.FromRgb(0x38, 0xD6, 0xFF);
             grid.Children.Add(new Border
             {
-                BorderBrush = new SolidColorBrush(Color.FromArgb(150, 255, 255, 255)),
-                BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(cyan),
+                BorderThickness = new Thickness(2),
                 IsHitTestVisible = false,
             });
+            var flash = new Border
+            {
+                BorderBrush = new SolidColorBrush(cyan),
+                BorderThickness = new Thickness(6),
+                Background = new SolidColorBrush(Color.FromArgb(60, cyan.R, cyan.G, cyan.B)),
+                IsHitTestVisible = false,
+                Opacity = 0,
+            };
+            grid.Children.Add(flash);
+            Loaded += (s, e) => flash.BeginAnimation(OpacityProperty,
+                new System.Windows.Media.Animation.DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(700))
+                {
+                    EasingFunction = new System.Windows.Media.Animation.QuadraticEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut },
+                });
             grid.Children.Add(_toast);
 
             // --- シークバー（マウスを乗せたときだけ下に出る） ---
